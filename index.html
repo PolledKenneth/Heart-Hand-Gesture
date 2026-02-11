@@ -1,0 +1,1051 @@
+
+<!DOCTYPE html>
+<html lang="VN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Love</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #000000; font-family: 'Times New Roman', serif; }
+        #canvas-container { width: 100vw; height: 100vh; position: absolute; top: 0; left: 0; z-index: 1; }
+        
+        #ui-layer {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            z-index: 10; pointer-events: none;
+            display: flex; flex-direction: column; 
+            align-items: center;
+            padding-top: 40px;
+            box-sizing: border-box;
+            
+        }
+        
+
+        .ui-hidden {
+            opacity: 0;
+            pointer-events: none !important;
+        }
+
+        h1 { 
+            color: #fceea7; font-size: 56px; margin: 0; font-weight: 400; 
+            letter-spacing: 6px; 
+            text-shadow: 0 0 50px rgba(252, 238, 167, 0.6); 
+            background: linear-gradient(to bottom, #fff, #eebb66);
+            -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+            font-family: 'Cinzel', 'Times New Roman', serif;
+            opacity: 0.9;
+            transition: opacity 0.5s ease; /* Ensure smooth transitions if needed */
+        }
+
+        /* Upload Button - Restored & Elegant */
+        .upload-wrapper {
+            margin-top: 20px;
+            pointer-events: auto;
+            text-align: center;
+            transition: opacity 0.5s ease; /* Add transition for smooth hiding */
+        }
+        .upload-btn {
+            background: rgba(20, 20, 20, 0.6); 
+            border: 1px solid rgba(212, 175, 55, 0.4); 
+            color: #d4af37; 
+            padding: 10px 25px; 
+            cursor: pointer; 
+            text-transform: uppercase; 
+            letter-spacing: 3px; 
+            font-size: 10px;
+            transition: all 0.4s;
+            display: inline-block;
+            backdrop-filter: blur(5px);
+        }
+        .upload-btn:hover { 
+            background: #d4af37; 
+            color: #000; 
+            box-shadow: 0 0 20px rgba(212, 175, 55, 0.5);
+        }
+        .hint-text {
+            color: rgba(212, 175, 55, 0.5);
+            font-size: 9px;
+            margin-top: 8px;
+            letter-spacing: 1px;
+            text-transform: uppercase;
+        }
+
+        #file-input { display: none; }
+
+        /* Webcam feedback - Side preview with overlay */
+        #webcam-wrapper {
+            position: absolute; bottom: 20px; left: 20px;
+            width: 240px; height: 180px;
+            border: 2px solid #a41515; /* yellow/gold border */
+            border-radius: 10px;
+            overflow: hidden;
+            background: rgba(0,0,0,0.35);
+            box-shadow: 0 8px 24px rgba(0,0,0,0.35), 0 0 12px rgba(255,215,0,0.35);
+            backdrop-filter: blur(4px);
+            opacity: 0; /* revealed once stream is ready */
+            z-index: 20;
+        }
+        #webcam-wrapper canvas {
+            width: 100%; height: 100%; display: block;
+        }
+    </style>
+    
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@400;700&display=swap');
+    </style>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+                "@mediapipe/tasks-vision": "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3/+esm"
+            }
+        }
+    </script>
+</head>
+<body>
+
+    
+
+    <div id="canvas-container"></div>
+
+    <div id="ui-layer">
+        <h1></h1>
+        
+    </div>
+
+    <!-- Webcam side preview -->
+    <div id="webcam-wrapper">
+        <video id="webcam" autoplay playsinline style="display:none;"></video>
+        <canvas id="webcam-preview"></canvas>
+    </div>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+        import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+        import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+        import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'; 
+        import { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision';
+
+        // --- CONFIGURATION ---
+        const CONFIG = {
+            colors: {
+                bg: 0x000000, 
+                champagneGold: 0xffd966, 
+                deepGreen: 0x03180a,     
+                accentRed: 0x990000,     
+            },
+            particles: {
+                count: 1500,     
+                dustCount: 2500, 
+                treeHeight: 24,  
+                treeRadius: 8    
+            },
+            camera: {
+                z: 50 
+            }
+        };
+
+        // Meteor showers removed (kept config placeholder unused)
+        const METEORS = { max: 0 };
+
+        // Fireworks config
+        const FIREWORKS = {
+            spawnMin: 0.35,
+            spawnMax: 0.9,
+            gravity: 9.0,
+            burstMin: 120,
+            burstMax: 200,
+            size: 0.09,
+            maxActive: 18
+        };
+
+        // Snow config
+        const SNOW = {
+            count: 1400,
+            area: { x: 140, y: 90, z: 120 },
+            fallMin: 0.6,
+            fallMax: 1.4,
+            drift: 0.35,
+            size: 0.06
+        };
+
+        // Gesture tuning for pinch sensitivity
+        const GESTURE = {
+            pinchOn: 0.50,  // more sensitive (triggers earlier)
+            pinchOff: 0.60, // slight hysteresis while held
+            smooth: 0.4     // quicker response
+        };
+
+        const STATE = {
+            mode: 'HEART', 
+            focusIndex: -1, 
+            focusTarget: null,
+            hand: { detected: false, x: 0, y: 0, pinch: 1, pinchSmoothed: 1, pinched: false, lastPinched: false },
+            photoIndex: -1,
+            rotation: { x: 0, y: 0 } 
+        };
+
+        let scene, camera, renderer, composer;
+        let mainGroup; 
+        let clock = new THREE.Clock();
+        let particleSystem = []; 
+        let photoMeshGroup = new THREE.Group();
+        let handLandmarker, video, webcamCanvas, webcamCtx;
+        let caneTexture; 
+        let smoothedPinch = 1.0;
+        // Meteors
+        let meteorGroup; 
+        let meteors = []; 
+        let meteorTimer = 0; 
+        let nextMeteor = 2.0;
+
+        function randBetween(a,b){ return a + Math.random() * (b - a); }
+
+        // Fireworks
+        let fireworksGroup;
+        let fireworks = [];
+        let fireworksTimer = 0;
+        let nextFirework = 1.5;
+
+        // Snow
+        let snowGroup;
+        let snowPoints;
+        let snowVel; // Float32Array of per-particle velocities (vx, vy, vz)
+        let snowGeo;
+        let snowMat;
+        let snowTime = 0;
+
+        async function init() {
+            initThree();
+            setupEnvironment(); 
+            setupLights();
+            createTextures();
+            createParticles(); 
+            createDust();     
+            setupPostProcessing();
+            setupEvents();
+            await loadInitialImages();
+            // Meteors disabled
+            initFireworks();
+            initSnow();
+            await initMediaPipe();
+
+            animate();
+        }
+
+        function createFlakeTexture() {
+            const c = document.createElement('canvas');
+            c.width = c.height = 64;
+            const ctx = c.getContext('2d');
+            const g = ctx.createRadialGradient(32,32,2, 32,32,30);
+            g.addColorStop(0, 'rgba(255,255,255,1)');
+            g.addColorStop(0.5, 'rgba(255,255,255,0.7)');
+            g.addColorStop(1, 'rgba(255,255,255,0)');
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.arc(32,32,30,0,Math.PI*2);
+            ctx.fill();
+            const tex = new THREE.CanvasTexture(c);
+            tex.generateMipmaps = true;
+            tex.minFilter = THREE.LinearMipmapLinearFilter;
+            tex.magFilter = THREE.LinearFilter;
+            return tex;
+        }
+
+        function initSnow() {
+            snowGroup = new THREE.Group();
+            scene.add(snowGroup);
+
+            const n = SNOW.count;
+            snowGeo = new THREE.BufferGeometry();
+            const positions = new Float32Array(n * 3);
+            snowVel = new Float32Array(n * 3);
+
+            for (let i = 0; i < n; i++) {
+                const ix = i * 3;
+                positions[ix] = (Math.random() - 0.5) * SNOW.area.x;
+                positions[ix+1] = Math.random() * SNOW.area.y * 0.5 + SNOW.area.y * 0.25; // above mid
+                positions[ix+2] = (Math.random() - 0.5) * SNOW.area.z;
+                snowVel[ix] = (Math.random() - 0.5) * SNOW.drift;  // vx
+                snowVel[ix+1] = - (SNOW.fallMin + Math.random() * (SNOW.fallMax - SNOW.fallMin)); // vy
+                snowVel[ix+2] = (Math.random() - 0.5) * SNOW.drift; // vz
+            }
+
+            snowGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+            snowMat = new THREE.PointsMaterial({
+                size: SNOW.size,
+                map: createFlakeTexture(),
+                transparent: true,
+                depthWrite: false,
+                opacity: 0.9,
+                color: 0xffffff
+            });
+            snowPoints = new THREE.Points(snowGeo, snowMat);
+            snowGroup.add(snowPoints);
+        }
+
+        function updateSnow(dt) {
+            if (!snowPoints) return;
+            snowTime += dt;
+            const pos = snowGeo.getAttribute('position');
+            const arr = pos.array;
+            const n = arr.length / 3;
+            const halfX = SNOW.area.x * 0.5;
+            const halfY = SNOW.area.y * 0.5;
+            const halfZ = SNOW.area.z * 0.5;
+
+            for (let i = 0; i < n; i++) {
+                const ix = i * 3;
+                // gentle sinusoidal drift
+                const sway = Math.sin((i * 12.9898) + snowTime * 1.2) * 0.15;
+                arr[ix] += (snowVel[ix] + sway) * dt;
+                arr[ix+1] += snowVel[ix+1] * dt;
+                arr[ix+2] += (snowVel[ix+2] + 0.1 * Math.cos((i * 78.233) + snowTime)) * dt;
+
+                // wrap when below bounds
+                if (arr[ix+1] < -halfY) {
+                    arr[ix] = (Math.random() - 0.5) * SNOW.area.x;
+                    arr[ix+1] = halfY;
+                    arr[ix+2] = (Math.random() - 0.5) * SNOW.area.z;
+                    snowVel[ix] = (Math.random() - 0.5) * SNOW.drift;
+                    snowVel[ix+1] = - (SNOW.fallMin + Math.random() * (SNOW.fallMax - SNOW.fallMin));
+                    snowVel[ix+2] = (Math.random() - 0.5) * SNOW.drift;
+                }
+
+                // clamp horizontal wrap to keep within volume
+                if (arr[ix] < -halfX) arr[ix] = halfX;
+                if (arr[ix] > halfX) arr[ix] = -halfX;
+                if (arr[ix+2] < -halfZ) arr[ix+2] = halfZ;
+                if (arr[ix+2] > halfZ) arr[ix+2] = -halfZ;
+            }
+            pos.needsUpdate = true;
+        }
+
+        function initMeteors() {
+            meteorGroup = new THREE.Group();
+            scene.add(meteorGroup);
+            nextMeteor = randBetween(METEORS.spawnMin, METEORS.spawnMax);
+        }
+
+        function spawnMeteor() {
+            if (meteors.length >= METEORS.max) return;
+            // Start slightly above and around the center, aim towards scene center
+            const start = new THREE.Vector3(
+                randBetween(-30, 30),
+                randBetween(28, 42),
+                randBetween(-25, -8)
+            );
+            const target = new THREE.Vector3(
+                randBetween(-3, 3),
+                randBetween(0, 6),
+                randBetween(-4, 2)
+            );
+            const dir = target.clone().sub(start).normalize();
+            const speed = randBetween(METEORS.speedMin, METEORS.speedMax);
+            const length = randBetween(3.5, 6.0);
+
+            const geo = new THREE.BoxGeometry(length, 0.06, 0.06);
+            const mat = new THREE.MeshBasicMaterial({ color: 0xfff2b0, transparent: true, opacity: 0.9 });
+            const mesh = new THREE.Mesh(geo, mat);
+            mesh.position.copy(start);
+            const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(1,0,0), dir);
+            mesh.setRotationFromQuaternion(quat);
+            meteorGroup.add(mesh);
+            meteors.push({ mesh, dir, speed, life: 0, maxLife: randBetween(1.6, 3.6) });
+        }
+
+        function updateMeteors(dt) {
+            meteorTimer += dt;
+            if (meteorTimer >= nextMeteor) {
+                // spawn 1-3 meteors per tick for denser showers
+                const count = 1 + Math.floor(Math.random() * 3);
+                for (let i=0;i<count;i++) spawnMeteor();
+                meteorTimer = 0;
+                nextMeteor = randBetween(METEORS.spawnMin, METEORS.spawnMax);
+            }
+            for (let i = meteors.length - 1; i >= 0; i--) {
+                const m = meteors[i];
+                m.life += dt;
+                m.mesh.position.addScaledVector(m.dir, m.speed * dt);
+                const fadeStart = 0.7 * m.maxLife;
+                if (m.life > fadeStart) {
+                    const t = (m.life - fadeStart) / (m.maxLife - fadeStart + 1e-6);
+                    m.mesh.material.opacity = Math.max(0, 0.9 * (1 - t));
+                }
+                if (
+                    m.life >= m.maxLife ||
+                    m.mesh.position.y < -30 ||
+                    m.mesh.position.z > 20 ||
+                    Math.abs(m.mesh.position.x) > 120
+                ) {
+                    meteorGroup.remove(m.mesh);
+                    m.mesh.geometry.dispose();
+                    m.mesh.material.dispose();
+                    meteors.splice(i, 1);
+                }
+            }
+        }
+
+        function initFireworks() {
+            fireworksGroup = new THREE.Group();
+            scene.add(fireworksGroup);
+            nextFirework = randBetween(FIREWORKS.spawnMin, FIREWORKS.spawnMax);
+        }
+
+        function launchFirework() {
+            if (fireworks.length >= FIREWORKS.maxActive) return;
+            const n = Math.floor(randBetween(FIREWORKS.burstMin, FIREWORKS.burstMax));
+            // Launch near scene center
+            const origin = new THREE.Vector3(
+                randBetween(-6, 6),
+                randBetween(12, 22),
+                randBetween(-12, -4)
+            );
+
+            const positions = new Float32Array(n * 3);
+            const colors = new Float32Array(n * 3);
+            const velocities = new Float32Array(n * 3);
+
+            const baseColor = new THREE.Color().setHSL(Math.random(), 0.8, 0.55);
+
+            for (let i = 0; i < n; i++) {
+                // Heart-shaped distribution
+                let r = Math.sqrt(Math.random());
+                let angle = Math.random() * Math.PI * 2;
+                // Heart parametric equations
+                const hx = 16 * Math.pow(Math.sin(angle), 3);
+                const hy = 13 * Math.cos(angle) - 5 * Math.cos(2*angle) - 2 * Math.cos(3*angle) - Math.cos(4*angle);
+                // Interpolate from center (0,0) to heart edge (hx, hy)
+                const px = hx * r;
+                const py = hy * r;
+                // Set direction vector (normalize and scale)
+                const dir = new THREE.Vector3(px, py, (Math.random() - 0.5) * 6).normalize();
+                const speed = randBetween(6, 12);
+                const vx = dir.x * speed;
+                const vy = dir.y * speed;
+                const vz = dir.z * speed;
+
+                const idx3 = i * 3;
+                positions[idx3] = origin.x;
+                positions[idx3 + 1] = origin.y;
+                positions[idx3 + 2] = origin.z;
+                velocities[idx3] = vx;
+                velocities[idx3 + 1] = vy;
+                velocities[idx3 + 2] = vz;
+
+                const c = baseColor.clone().offsetHSL(randBetween(-0.05, 0.05), 0, randBetween(-0.1, 0.1));
+                colors[idx3] = c.r;
+                colors[idx3 + 1] = c.g;
+                colors[idx3 + 2] = c.b;
+            }
+
+            const geo = new THREE.BufferGeometry();
+            geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+            geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+            const mat = new THREE.PointsMaterial({
+                size: FIREWORKS.size,
+                vertexColors: true,
+                transparent: true,
+                opacity: 1.0,
+                blending: THREE.AdditiveBlending,
+                depthWrite: false
+            });
+
+            const points = new THREE.Points(geo, mat);
+            fireworksGroup.add(points);
+            fireworks.push({ points, velocities, life: 0, maxLife: randBetween(1.8, 3.2) });
+        }
+
+        function updateFireworks(dt) {
+            fireworksTimer += dt;
+            if (fireworksTimer >= nextFirework) {
+                // spawn 1-2 fireworks per tick for richer show
+                const count = 1 + Math.floor(Math.random() * 2);
+                for (let i=0;i<count;i++) launchFirework();
+                fireworksTimer = 0;
+                nextFirework = randBetween(FIREWORKS.spawnMin, FIREWORKS.spawnMax);
+            }
+
+            for (let i = fireworks.length - 1; i >= 0; i--) {
+                const fw = fireworks[i];
+                fw.life += dt;
+                const geo = fw.points.geometry;
+                const pos = geo.getAttribute('position');
+                const vel = fw.velocities; // Float32Array
+                // Update motion with gravity and damping
+                for (let j = 0; j < pos.count; j++) {
+                    const k = j * 3;
+                    vel[k + 1] -= FIREWORKS.gravity * dt; // gravity on Y
+                    // integrate
+                    pos.array[k] += vel[k] * dt;
+                    pos.array[k + 1] += vel[k + 1] * dt;
+                    pos.array[k + 2] += vel[k + 2] * dt;
+                }
+                pos.needsUpdate = true;
+
+                // Fade out
+                const t = fw.life / fw.maxLife;
+                fw.points.material.opacity = Math.max(0, 1 - t);
+
+                if (fw.life >= fw.maxLife) {
+                    fireworksGroup.remove(fw.points);
+                    fw.points.geometry.dispose();
+                    fw.points.material.dispose();
+                    fireworks.splice(i, 1);
+                }
+            }
+        }
+
+        function cyclePhoto() {
+            const photos = photoMeshGroup.children || [];
+            if (!photos.length) return;
+            STATE.photoIndex = (STATE.photoIndex + 1) % photos.length;
+            STATE.focusTarget = photos[STATE.photoIndex];
+            STATE.mode = 'FOCUS';
+        }
+
+        // --- IMAGE LOADING FROM /images ---
+        const IMAGE_CONFIG = {
+            folder: ' ',
+            manifest: 'images/manifest.json',
+            numericCount: 20,
+            exts: ['jpg','jpeg','png','webp']
+        };
+
+        async function loadInitialImages() {
+            // Try manifest first
+            let list = null;
+            try {
+                const res = await fetch(IMAGE_CONFIG.manifest, { cache: 'no-cache' });
+                if (res.ok) {
+                    const json = await res.json();
+                    if (Array.isArray(json) && json.length > 0) list = json;
+                }
+            } catch (e) { /* ignore, fallback below */ }
+
+            if (!list) {
+                list = [];
+                for (let i = 1; i <= IMAGE_CONFIG.numericCount; i++) {
+                    for (const ext of IMAGE_CONFIG.exts) list.push(`${IMAGE_CONFIG.folder}/${i}.${ext}`);
+                }
+            }
+
+            const loader = new THREE.TextureLoader();
+            // Load sequentially to avoid spamming network
+            for (const url of list) {
+                await new Promise(resolve => {
+                    loader.load(
+                        url,
+                        (t) => { t.colorSpace = THREE.SRGBColorSpace; addPhotoToScene(t); resolve(); },
+                        undefined,
+                        () => resolve() // ignore missing files
+                    );
+                });
+            }
+        }
+
+        function initThree() {
+            const container = document.getElementById('canvas-container');
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(CONFIG.colors.bg);
+            scene.fog = new THREE.FogExp2(CONFIG.colors.bg, 0.01); 
+
+            camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.set(0, 2, CONFIG.camera.z); 
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: "high-performance" });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.toneMapping = THREE.ReinhardToneMapping; 
+            renderer.toneMappingExposure = 2.2; 
+            container.appendChild(renderer.domElement);
+
+            mainGroup = new THREE.Group();
+            scene.add(mainGroup);
+        }
+
+        function setupEnvironment() {
+            const pmremGenerator = new THREE.PMREMGenerator(renderer);
+            scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+        }
+
+        function setupLights() {
+            const ambient = new THREE.AmbientLight(0xffffff, 0.6);
+            scene.add(ambient);
+
+            const innerLight = new THREE.PointLight(0xffaa00, 2, 20);
+            innerLight.position.set(0, 5, 0);
+            mainGroup.add(innerLight);
+
+            const spotGold = new THREE.SpotLight(0xffcc66, 1200);
+            spotGold.position.set(30, 40, 40);
+            spotGold.angle = 0.5;
+            spotGold.penumbra = 0.5;
+            scene.add(spotGold);
+
+            const spotBlue = new THREE.SpotLight(0x6688ff, 600);
+            spotBlue.position.set(-30, 20, -30);
+            scene.add(spotBlue);
+            
+            const fill = new THREE.DirectionalLight(0xffeebb, 0.8);
+            fill.position.set(0, 0, 50);
+            scene.add(fill);
+        }
+
+        function setupPostProcessing() {
+            const renderScene = new RenderPass(scene, camera);
+            const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 1.5, 0.4, 0.85);
+            bloomPass.threshold = 0.7; 
+            bloomPass.strength = 0.45; 
+            bloomPass.radius = 0.4;
+
+            composer = new EffectComposer(renderer);
+            composer.addPass(renderScene);
+            composer.addPass(bloomPass);
+        }
+
+        function createTextures() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 128; canvas.height = 128;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0,0,128,128);
+            ctx.fillStyle = '#880000'; 
+            ctx.beginPath();
+            for(let i=-128; i<256; i+=32) {
+                ctx.moveTo(i, 0); ctx.lineTo(i+32, 128); ctx.lineTo(i+16, 128); ctx.lineTo(i-16, 0);
+            }
+            ctx.fill();
+            caneTexture = new THREE.CanvasTexture(canvas);
+            caneTexture.wrapS = THREE.RepeatWrapping;
+            caneTexture.wrapT = THREE.RepeatWrapping;
+            caneTexture.repeat.set(3, 3);
+        }
+
+        class Particle {
+            constructor(mesh, type, isDust = false) {
+                this.mesh = mesh;
+                this.type = type;
+                this.isDust = isDust;
+                
+                this.posTree = new THREE.Vector3();
+                this.posScatter = new THREE.Vector3();
+                this.baseScale = mesh.scale.x; 
+
+                // Individual Spin Speed
+                // Photos spin slower to be readable
+                const speedMult = (type === 'PHOTO') ? 0.3 : 2.0;
+
+                this.spinSpeed = new THREE.Vector3(
+                    (Math.random() - 0.5) * speedMult,
+                    (Math.random() - 0.5) * speedMult,
+                    (Math.random() - 0.5) * speedMult
+                );
+
+                this.calculatePositions();
+            }
+
+            calculatePositions() {
+                // HEART: Filled 2D Heart (area sampling)
+                // Sample radius for area fill (sqrt for uniform density)
+                let r = Math.sqrt(Math.random());
+                let angle = Math.random() * Math.PI * 2;
+                // Heart parametric equations
+                const hx = 16 * Math.pow(Math.sin(angle), 3);
+                const hy = 13 * Math.cos(angle) - 5 * Math.cos(2*angle) - 2 * Math.cos(3*angle) - Math.cos(4*angle);
+                // Interpolate from center (0,0) to heart edge (hx, hy)
+                const px = hx * r;
+                const py = hy * r;
+                // Normalize and add slight variation (bigger heart)
+                const scale = 1.6;
+                const variation = 0.8 + Math.random() * 0.4;
+                this.posTree.set(px * scale * variation * 0.35, py * scale * variation * 0.35, (Math.random() - 0.5) * 1.5);
+
+                // SCATTER: 3D Sphere
+                let rScatter = this.isDust ? (12 + Math.random()*20) : (8 + Math.random()*12);
+                const theta = Math.random() * Math.PI * 2;
+                const phi = Math.acos(2 * Math.random() - 1);
+                this.posScatter.set(
+                    rScatter * Math.sin(phi) * Math.cos(theta),
+                    rScatter * Math.sin(phi) * Math.sin(theta),
+                    rScatter * Math.cos(phi)
+                );
+            }
+
+            update(dt, mode, focusTargetMesh) {
+                let target = this.posTree;
+                
+                if (mode === 'SCATTER') target = this.posScatter;
+                else if (mode === 'FOCUS') {
+                    if (this.mesh === focusTargetMesh) {
+                        const desiredWorldPos = new THREE.Vector3(0, 2, 35);
+                        const invMatrix = new THREE.Matrix4().copy(mainGroup.matrixWorld).invert();
+                        target = desiredWorldPos.applyMatrix4(invMatrix);
+                    } else {
+                        target = this.posScatter;
+                    }
+                }
+
+                // Movement Easing
+                const lerpSpeed = (mode === 'FOCUS' && this.mesh === focusTargetMesh) ? 5.0 : 2.0; 
+                this.mesh.position.lerp(target, lerpSpeed * dt);
+
+                // No rotation in any mode
+                if (mode === 'SCATTER' || mode === 'HEART') {
+                    this.mesh.rotation.x = 0;
+                    this.mesh.rotation.y = 0;
+                    this.mesh.rotation.z = 0;
+                }
+                
+                if (mode === 'FOCUS' && this.mesh === focusTargetMesh) {
+                    this.mesh.lookAt(camera.position); 
+                }
+
+                // Scale Logic
+                let s = this.baseScale;
+                if (this.isDust) {
+                    s = this.baseScale * (0.8 + 0.4 * Math.sin(clock.elapsedTime * 4 + this.mesh.id));
+                    if (mode === 'HEART') s = 0; 
+                } else if (mode === 'SCATTER' && this.type === 'PHOTO') {
+                    // Large preview size in scatter
+                    s = this.baseScale * 2.5; 
+                } else if (mode === 'FOCUS') {
+                    if (this.mesh === focusTargetMesh) s = 6.5; // make pinched image even larger
+                    else s = this.baseScale * 0.8; 
+                }
+                
+                this.mesh.scale.lerp(new THREE.Vector3(s,s,s), 4*dt);
+            }
+        }
+
+        // --- CREATION ---
+        function createParticles() {
+            const sphereGeo = new THREE.SphereGeometry(0.5, 32, 32); 
+            const boxGeo = new THREE.BoxGeometry(0.55, 0.55, 0.55); 
+            const curve = new THREE.CatmullRomCurve3([
+                new THREE.Vector3(0, -0.5, 0), new THREE.Vector3(0, 0.3, 0),
+                new THREE.Vector3(0.1, 0.5, 0), new THREE.Vector3(0.3, 0.4, 0)
+            ]);
+            const candyGeo = new THREE.TubeGeometry(curve, 16, 0.08, 8, false);
+
+            const goldMat = new THREE.MeshStandardMaterial({
+                color: CONFIG.colors.champagneGold,
+                metalness: 1.0, roughness: 0.1,
+                envMapIntensity: 2.0, 
+                emissive: 0x443300,   
+                emissiveIntensity: 0.3
+            });
+
+            const greenMat = new THREE.MeshStandardMaterial({
+                color: CONFIG.colors.deepGreen,
+                metalness: 0.2, roughness: 0.8,
+                emissive: 0x002200,
+                emissiveIntensity: 0.2 
+            });
+
+            const redMat = new THREE.MeshPhysicalMaterial({
+                color: CONFIG.colors.accentRed,
+                metalness: 0.3, roughness: 0.2, clearcoat: 1.0,
+                emissive: 0x330000
+            });
+            
+            const candyMat = new THREE.MeshStandardMaterial({ map: caneTexture, roughness: 0.4 });
+
+            for (let i = 0; i < CONFIG.particles.count; i++) {
+                const rand = Math.random();
+                let mesh, type;
+                
+                if (rand < 0.60) {
+                    mesh = new THREE.Mesh(sphereGeo, redMat);
+                    type = 'RED';
+                } else if (rand < 0.80) {
+                    mesh = new THREE.Mesh(boxGeo, redMat);
+                    type = 'RED_BOX';
+                } else if (rand < 0.95) {
+                    mesh = new THREE.Mesh(sphereGeo, goldMat);
+                    type = 'GOLD_SPHERE';
+                } else {
+                    mesh = new THREE.Mesh(candyGeo, candyMat);
+                    type = 'CANE';
+                }
+
+                const s = 0.4 + Math.random() * 0.5;
+                mesh.scale.set(s,s,s);
+                mesh.rotation.set(Math.random()*6, Math.random()*6, Math.random()*6);
+                
+                mainGroup.add(mesh);
+                particleSystem.push(new Particle(mesh, type, false));
+            }
+
+            // Star removed for heart version
+            
+            mainGroup.add(photoMeshGroup);
+        }
+
+        function createDust() {
+            const geo = new THREE.TetrahedronGeometry(0.08, 0);
+            const mat = new THREE.MeshBasicMaterial({ color: 0xffeebb, transparent: true, opacity: 0.8 });
+            
+            for(let i=0; i<CONFIG.particles.dustCount; i++) {
+                 const mesh = new THREE.Mesh(geo, mat);
+                 mesh.scale.setScalar(0.5 + Math.random());
+                 mainGroup.add(mesh);
+                 particleSystem.push(new Particle(mesh, 'DUST', true));
+            }
+        }
+        function addPhotoToScene(texture) {
+            // Thinner border and larger image
+            const frameGeo = new THREE.BoxGeometry(1.28, 1.28, 0.025); // thinner border
+            const frameMat = new THREE.MeshStandardMaterial({ color: 0xff0000, metalness: 1.0, roughness: 0.1 });
+            const frame = new THREE.Mesh(frameGeo, frameMat);
+
+            const photoGeo = new THREE.PlaneGeometry(1.22, 1.22); // larger image
+            const photoMat = new THREE.MeshBasicMaterial({ map: texture });
+            const photo = new THREE.Mesh(photoGeo, photoMat);
+            photo.position.z = 0.03;
+
+            const group = new THREE.Group();
+            group.add(frame);
+            group.add(photo);
+
+            const s = 1.1; // scale up the group
+            group.scale.set(s,s,s);
+
+            photoMeshGroup.add(group);
+            particleSystem.push(new Particle(group, 'PHOTO', false));
+        }
+        
+        // Legacy upload handler removed. We now load from /images on startup.
+
+        // --- MEDIAPIPE ---
+        async function initMediaPipe() {
+            video = document.getElementById('webcam');
+            webcamCanvas = document.getElementById('webcam-preview');
+            webcamCtx = webcamCanvas.getContext('2d');
+            // Size will be set to match the camera stream once metadata loads
+
+            const vision = await FilesetResolver.forVisionTasks(
+                "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3/wasm"
+            );
+            handLandmarker = await HandLandmarker.createFromOptions(vision, {
+                baseOptions: {
+                    modelAssetPath: `https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task`,
+                    delegate: "GPU"
+                },
+                runningMode: "VIDEO",
+                numHands: 1
+            });
+            
+            if (navigator.mediaDevices?.getUserMedia) {
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } }
+                });
+                video.srcObject = stream;
+                video.addEventListener("loadedmetadata", () => {
+                    // Match canvas to video resolution and reveal panel
+                    webcamCanvas.width = video.videoWidth || 640;
+                    webcamCanvas.height = video.videoHeight || 480;
+                    document.getElementById('webcam-wrapper').style.opacity = 1;
+                });
+                video.addEventListener("loadeddata", predictWebcam);
+            }
+        }
+
+        let lastVideoTime = -1;
+        async function predictWebcam() {
+            if (video.currentTime !== lastVideoTime) {
+                lastVideoTime = video.currentTime;
+                if (handLandmarker) {
+                    const result = handLandmarker.detectForVideo(video, performance.now());
+                    processGestures(result);
+                    drawWebcam(result);
+                }
+            }
+            requestAnimationFrame(predictWebcam);
+        }
+
+        function processGestures(result) {
+            if (result.landmarks && result.landmarks.length > 0) {
+                STATE.hand.detected = true;
+                const lm = result.landmarks[0];
+                STATE.hand.x = (lm[9].x - 0.5) * 2; 
+                STATE.hand.y = (lm[9].y - 0.5) * 2;
+
+                const thumb = lm[4]; const index = lm[8]; const wrist = lm[0];
+                const pinchDist = Math.hypot(thumb.x - index.x, thumb.y - index.y);
+                // Normalize pinch distance by hand width (index knuckle to pinky knuckle)
+                const p5 = lm[5], p17 = lm[17];
+                const handSpan = Math.hypot(p5.x - p17.x, p5.y - p17.y) + 1e-6;
+                const pinchRatio = pinchDist / handSpan;
+                smoothedPinch = GESTURE.smooth * smoothedPinch + (1 - GESTURE.smooth) * pinchRatio;
+                STATE.hand.pinch = pinchRatio;
+                STATE.hand.pinchSmoothed = smoothedPinch;
+
+                const tips = [lm[8], lm[12], lm[16], lm[20]];
+                let avgDist = 0;
+                tips.forEach(t => avgDist += Math.hypot(t.x - wrist.x, t.y - wrist.y));
+                avgDist /= 4;
+
+                const pinched = (STATE.mode === 'FOCUS') ? (smoothedPinch < GESTURE.pinchOff) : (smoothedPinch < GESTURE.pinchOn);
+                const wasPinched = STATE.hand.pinched;
+                STATE.hand.pinched = pinched;
+                // Rising edge: cycle to next photo
+                if (pinched && !wasPinched) {
+                    cyclePhoto();
+                }
+                // If in FOCUS and pinch released, close the image
+                if (STATE.mode === 'FOCUS' && !pinched) {
+                    STATE.mode = 'SCATTER';
+                    STATE.focusTarget = null;
+                }
+
+                // Only switch modes from openness if not focused
+                if (STATE.mode !== 'FOCUS') {
+                    if (avgDist < 0.25) {
+                        STATE.mode = 'HEART';
+                        STATE.focusTarget = null;
+                    } else if (avgDist > 0.4) {
+                        STATE.mode = 'SCATTER';
+                        STATE.focusTarget = null;
+                    }
+                }
+            } else {
+                STATE.hand.detected = false;
+                // No hand: return to TREE mode and clear focus
+                STATE.mode = 'HEART';
+                STATE.focusTarget = null;
+            }
+        }
+
+        // Draw mirrored webcam with landmark overlay on the side panel
+        function drawWebcam(result) {
+            if (!webcamCtx || !video) return;
+            const W = webcamCanvas.width;
+            const H = webcamCanvas.height;
+            // Clear and draw mirrored frame
+            webcamCtx.save();
+            webcamCtx.scale(-1, 1);
+            webcamCtx.drawImage(video, -W, 0, W, H);
+            webcamCtx.restore();
+
+            // Overlay landmarks if present
+            if (result?.landmarks && result.landmarks.length > 0) {
+                const lm = result.landmarks[0];
+                // Define hand connections (MediaPipe topology)
+                const connections = [
+                    [0,1],[1,2],[2,3],[3,4],      // thumb
+                    [0,5],[5,6],[6,7],[7,8],      // index
+                    [5,9],[9,10],[10,11],[11,12], // middle
+                    [9,13],[13,14],[14,15],[15,16], // ring
+                    [13,17],[17,18],[18,19],[19,20], // pinky
+                    [0,17] // wrist to pinky base
+                ];
+
+                // Lines
+                webcamCtx.lineWidth = Math.max(2, W * 0.003);
+                webcamCtx.strokeStyle = 'rgba(255, 215, 0, 0.9)';
+                webcamCtx.beginPath();
+                for (const [a, b] of connections) {
+                    const ax = W - (lm[a].x * W);
+                    const ay = lm[a].y * H;
+                    const bx = W - (lm[b].x * W);
+                    const by = lm[b].y * H;
+                    webcamCtx.moveTo(ax, ay);
+                    webcamCtx.lineTo(bx, by);
+                }
+                webcamCtx.stroke();
+
+                // Thumb-index connection with red/green color by pinch state
+                const ax = W - (lm[4].x * W), ay = lm[4].y * H;
+                const bx = W - (lm[8].x * W), by = lm[8].y * H;
+                webcamCtx.lineWidth = Math.max(3, W * 0.004);
+                webcamCtx.strokeStyle = STATE.hand.pinched ? 'rgba(0, 220, 120, 0.95)' : 'rgba(255, 70, 70, 0.95)';
+                webcamCtx.beginPath();
+                webcamCtx.moveTo(ax, ay);
+                webcamCtx.lineTo(bx, by);
+                webcamCtx.stroke();
+
+                // Points
+                webcamCtx.fillStyle = 'rgba(135, 206, 235, 0.95)';
+                for (let i = 0; i < lm.length; i++) {
+                    const x = W - (lm[i].x * W);
+                    const y = lm[i].y * H;
+                    webcamCtx.beginPath();
+                    webcamCtx.arc(x, y, Math.max(3, W * 0.006), 0, Math.PI * 2);
+                    webcamCtx.fill();
+                }
+
+                // Mode label
+                const label = `Mode: ${STATE.mode}${STATE.hand.detected ? '' : ' (no hand)'}`;
+                webcamCtx.fillStyle = 'rgba(0,0,0,0.55)';
+                webcamCtx.fillRect(10, 10, webcamCtx.measureText(label).width + 16, 28);
+                webcamCtx.fillStyle = '#ffd700';
+                webcamCtx.font = '16px Cinzel, serif';
+                webcamCtx.fillText(label, 18, 30);
+            } else {
+                // Subtle label when no hand is found
+                const label = 'Show your hand to the camera';
+                webcamCtx.fillStyle = 'rgba(0,0,0,0.55)';
+                webcamCtx.fillRect(10, 10, webcamCtx.measureText(label).width + 16, 28);
+                webcamCtx.fillStyle = '#ffffff';
+                webcamCtx.font = '16px Cinzel, serif';
+                webcamCtx.fillText(label, 18, 30);
+            }
+        }
+
+        function setupEvents() {
+            window.addEventListener('resize', () => {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+                composer.setSize(window.innerWidth, window.innerHeight);
+            });
+            const fi = document.getElementById('file-input');
+            if (fi) fi.addEventListener('change', handleImageUpload);
+            
+            // Toggle UI logic - ONLY hide controls, keep title
+            window.addEventListener('keydown', (e) => {
+                if (e.key.toLowerCase() === 'h') {
+                    const controls = document.querySelector('.upload-wrapper');
+                    if (controls) controls.classList.toggle('ui-hidden');
+                }
+            });
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const dt = clock.getDelta();
+
+            // No heart rotation
+            if (STATE.mode === 'HEART') {
+                STATE.rotation.x = 0;
+                STATE.rotation.y = 0;
+                mainGroup.rotation.x = 0;
+                mainGroup.rotation.y = 0;
+            } else if (STATE.mode === 'SCATTER' && STATE.hand.detected) {
+                const targetRotY = STATE.hand.x * Math.PI * 0.9; 
+                const targetRotX = STATE.hand.y * Math.PI * 0.25;
+                STATE.rotation.y += (targetRotY - STATE.rotation.y) * 3.0 * dt;
+                STATE.rotation.x += (targetRotX - STATE.rotation.x) * 3.0 * dt;
+                mainGroup.rotation.y = STATE.rotation.y;
+                mainGroup.rotation.x = STATE.rotation.x;
+            } else {
+                STATE.rotation.y += 0.1 * dt;
+                mainGroup.rotation.y = STATE.rotation.y;
+                mainGroup.rotation.x = STATE.rotation.x;
+            }
+
+            particleSystem.forEach(p => p.update(dt, STATE.mode, STATE.focusTarget));
+            updateFireworks(dt);
+            updateSnow(dt);
+            composer.render();
+        }
+
+        init();
+    </script>
+</body>
+</html>
